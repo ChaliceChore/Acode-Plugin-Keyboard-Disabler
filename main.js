@@ -212,10 +212,7 @@
     "transition:background-color .18s ease,transform .12s ease;right:18px;bottom:120px;}" +
     "#kbd-disabler-fab.kbd-locked{background:#17a598;color:#fff;}" +
     "#kbd-disabler-fab.kbd-dragging{transition:none;transform:scale(1.08);}" +
-    "#kbd-disabler-fab svg{width:22px;height:22px;pointer-events:none;display:block;}" +
-    "#kbd-disabler-fab .kbd-disabler-dot{position:absolute;top:-2px;right:-2px;width:12px;height:12px;" +
-    "border-radius:50%;background:#fff;border:2px solid #17a598;display:none;}" +
-    "#kbd-disabler-fab.kbd-locked .kbd-disabler-dot{display:block;}";
+    "#kbd-disabler-fab svg{width:22px;height:22px;pointer-events:none;display:block;}";
 
   function injectStyle() {
     if (document.getElementById(STYLE_ID)) return;
@@ -238,7 +235,7 @@
     var el = document.createElement("div");
     el.id = "kbd-disabler-fab";
     el.setAttribute("aria-label", "Lock/unlock keyboard");
-    el.innerHTML = KEYBOARD_SVG + '<span class="kbd-disabler-dot"></span>';
+    el.innerHTML = KEYBOARD_SVG;
 
     if (typeof state.btnLeft === "number" && typeof state.btnTop === "number") {
       el.style.left = state.btnLeft + "px";
@@ -325,6 +322,47 @@
       },
     };
   }
+  // The button belongs to the editor screen only. Acode opens full-screen
+  // pages (settings, plugins, file browser, ...) as <wc-page> elements
+  // appended directly to document.body, and non-editor tabs (plugin pages,
+  // terminal, ...) as EditorFile instances whose type is not "editor".
+  // The editor screen itself is also a <wc-page>, with id "root".
+  function isEditorScreen() {
+    if (document.querySelector("body > wc-page:not(#root)")) return false;
+    var file = window.editorManager && editorManager.activeFile;
+    if (!file) return false;
+    if (file.type && file.type !== "editor") return false;
+    return true;
+  }
+  function updateFabVisibility() {
+    if (fab) fab.setVisible(state.showButton && isEditorScreen());
+  }
+  var pageObserver = null;
+  function watchPages() {
+    if (pageObserver || typeof MutationObserver !== "function") return;
+    pageObserver = new MutationObserver(function (mutations) {
+      for (var i = 0; i < mutations.length; i++) {
+        var m = mutations[i];
+        var nodes = [m.addedNodes, m.removedNodes];
+        for (var j = 0; j < nodes.length; j++) {
+          for (var k = 0; k < nodes[j].length; k++) {
+            var node = nodes[j][k];
+            if (node.nodeName === "WC-PAGE" && node.id !== "root") {
+              updateFabVisibility();
+              return;
+            }
+          }
+        }
+      }
+    });
+    pageObserver.observe(document.body, { childList: true });
+  }
+  function unwatchPages() {
+    if (pageObserver) {
+      pageObserver.disconnect();
+      pageObserver = null;
+    }
+  }
 
   // ---------------------------------------------------------------
   // Gesto de doble toque sobre el TAB del archivo activo (la pestaña
@@ -401,6 +439,7 @@
   function onEditorChanged() {
     if (locked) applyLockState();
     attachDoubleTap();
+    updateFabVisibility();
   }
 
   // Red de seguridad: si el teclado se llegara a abrir estando
@@ -415,7 +454,8 @@
   // ---------------------------------------------------------------
   function init() {
     fab = createFab();
-    fab.setVisible(state.showButton);
+    updateFabVisibility();
+    watchPages();
 
     attachDoubleTap();
 
@@ -424,6 +464,7 @@
       editorManager.on("file-loaded", onEditorChanged);
       editorManager.on("new-file", onEditorChanged);
       editorManager.on("init-open-file-list", onEditorChanged);
+      editorManager.on("remove-file", onEditorChanged);
     }
 
     try {
@@ -463,6 +504,7 @@
       fab = null;
     }
     removeStyle();
+    unwatchPages();
 
     detachDoubleTap();
 
@@ -471,6 +513,7 @@
       editorManager.off("file-loaded", onEditorChanged);
       editorManager.off("new-file", onEditorChanged);
       editorManager.off("init-open-file-list", onEditorChanged);
+      editorManager.off("remove-file", onEditorChanged);
     }
 
     if (keyboardModule && typeof keyboardModule.off === "function") {
@@ -501,7 +544,7 @@
       switch (key) {
         case "showButton":
           state.showButton = toBool(value, state.showButton);
-          if (fab) fab.setVisible(state.showButton);
+          updateFabVisibility();
           break;
         case "doubleTapEnabled":
           state.doubleTapEnabled = toBool(value, state.doubleTapEnabled);
